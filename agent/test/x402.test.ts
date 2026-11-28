@@ -573,14 +573,71 @@ describe('x402 v2 Payment Guard integration', () => {
     try {
       const failRes = await fetchWithX402(ctx, 'https://merchant.example.com/items/coffee', undefined, 'fetch-fail-1');
       expect(failRes.status).toBe(402);
-      expect(failRes.payment?.status).toBe('not_settled');
+      // Not on chain yet, so the outcome is still open: submitted, retry with the same key.
+      expect(failRes.payment?.status).toBe('submitted');
       expect(failRes.error?.code).toBe('X402_SETTLEMENT_FAILED');
+      expect(failRes.error?.message).toContain('may still land');
+      expect(failRes.error?.remediation).toContain('fetch-fail-1');
       const saved = ctx.store.findByIdempotencyKey('fetch-fail-1');
       expect(saved?.status).toBe('auto_approved');
       expect(saved?.x402?.transaction).toBe('AQIDBA==');
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  describe('when the resource server rejects the signed payment', () => {
+    const URL_ = 'https://merchant.example.com/items/coffee';
+    const rejectingServer = () => {
+      const challengeHeader = Buffer.from(JSON.stringify(v2Challenge({ resource: URL_ }))).toString('base64');
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+          const paid = Boolean(new Headers(init?.headers).get(X402_PAYMENT_HEADER));
+          return new Response(JSON.stringify(paid ? { error: 'transaction_confirmation_timeout' } : {}), {
+            status: 402,
+            headers: { 'content-type': 'application/json', [X402_PAYMENT_REQUIRED_HEADER]: challengeHeader },
+          });
+        }),
+      );
+    };
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('reports a payment that landed anyway as paid but not delivered, and never asks for a new key', async () => {
+      const ctx = makeContext();
+      rejectingServer();
+      vi.mocked(getX402TransactionState).mockResolvedValueOnce({ state: 'landed', txId: SETTLED_TX });
+      const res = await fetchWithX402(ctx, URL_, undefined, 'landed-402');
+      expect(res.status).toBe(402);
+      expect(res.error?.code).toBe('X402_PAID_NOT_DELIVERED');
+      expect(res.error?.message).toContain(SETTLED_TX);
+      expect(res.error?.remediation).toContain('Do not pay again');
+      expect(res.payment).toMatchObject({ status: 'paid', signature: SETTLED_TX });
+      expect(res.payment?.explorerUrl).toContain(SETTLED_TX);
+      expect(ctx.store.findByIdempotencyKey('landed-402')?.status).toBe('confirmed');
+      const audit = vi.mocked(ctx.audit.record).mock.calls.find(([event]) => event === 'x402.paid_not_delivered');
+      expect(JSON.stringify(audit?.[2])).toContain('transaction_confirmation_timeout');
+    });
+
+    it('marks a payment that failed on chain as failed, so it no longer counts toward the daily limit', async () => {
+      const ctx = makeContext();
+      rejectingServer();
+      vi.mocked(getX402TransactionState).mockResolvedValueOnce({ state: 'failed', txId: SETTLED_TX });
+      const res = await fetchWithX402(ctx, URL_, undefined, 'failed-402');
+      expect(res.error?.code).toBe('X402_TRANSACTION_FAILED');
+      expect(res.payment?.status).toBe('not_settled');
+      expect(ctx.store.findByIdempotencyKey('failed-402')?.status).toBe('failed');
+    });
+
+    it('reports an expired payment as not settled', async () => {
+      const ctx = makeContext();
+      rejectingServer();
+      vi.mocked(getX402TransactionState).mockResolvedValueOnce({ state: 'expired' });
+      const res = await fetchWithX402(ctx, URL_, undefined, 'expired-402');
+      expect(res.error?.code).toBe('X402_SETTLEMENT_FAILED');
+      expect(res.error?.message).toContain('can no longer land');
+      expect(res.payment?.status).toBe('not_settled');
+    });
   });
 
   it('reports a paid retry that fails in transit as submitted, not settled', async () => {

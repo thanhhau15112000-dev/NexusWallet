@@ -1,5 +1,6 @@
+import bs58 from 'bs58';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { handleRequest, resetFeePayerCache, type Env } from '../src/index.js';
+import { LANDING_RECHECK_DELAYS_MS, handleRequest, resetFeePayerCache, signaturesInTransaction, type Env } from '../src/index.js';
 
 const BASE_ENV: Env = {
   MERCHANT_WALLET: '6VPd7LHbx96D2QiSsAo5JrEdRQUdW1PGk3bUNYhVECAz',
@@ -39,6 +40,7 @@ const paymentHeader = btoa(JSON.stringify({ x402Version: 2, accepted: {}, payloa
 afterEach(() => {
   resetFeePayerCache();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('demo-merchant x402 Worker', () => {
@@ -123,6 +125,85 @@ describe('demo-merchant x402 Worker', () => {
     const body = (await res.json()) as { error: string; settlement: { errorReason: string } };
     expect(body.error).toContain('10000');
     expect(body.settlement.errorReason).toBe('insufficient_funds');
+  });
+
+  describe('when the facilitator reports a failed settle', () => {
+    const AGENT_SIG_BYTES = new Uint8Array(64).fill(7);
+    const AGENT_SIG = bs58.encode(AGENT_SIG_BYTES);
+    // Fee payer slot still empty, agent slot signed, then a stand-in message.
+    const signedTx = btoa(String.fromCharCode(2, ...new Uint8Array(64), ...AGENT_SIG_BYTES, 1, 2, 3));
+    const signedHeader = btoa(JSON.stringify({ x402Version: 2, accepted: {}, payload: { transaction: signedTx } }));
+    const LANDED_TX = '5xLandedByFacilitator111';
+
+    /** Facilitator says settle failed; the RPC shows `landed` on the merchant ATA. */
+    function failedSettleWithChain(landed: { blockTime: number; signatures: string[] } | null) {
+      const rpcMethods: string[] = [];
+      const fetchMock = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+        const target = String(url);
+        if (target === BASE_ENV.SOLANA_RPC_URL) {
+          const { method } = JSON.parse(String(init?.body));
+          rpcMethods.push(method);
+          if (method === 'getTokenAccountsByOwner') return Response.json({ result: { value: [{ pubkey: 'MerchantUsdcAta111' }] } });
+          if (method === 'getSignaturesForAddress') {
+            return Response.json({
+              result: landed ? [{ signature: LANDED_TX, slot: 1, blockTime: landed.blockTime, confirmationStatus: 'confirmed', err: null }] : [],
+            });
+          }
+          if (method === 'getTransaction') {
+            return Response.json({ result: { transaction: { signatures: landed!.signatures }, meta: { err: null } } });
+          }
+        }
+        const path = target.split('/').pop()!;
+        if (path === 'supported') {
+          return Response.json({ kinds: [{ x402Version: 2, scheme: 'exact', network: DEVNET, extra: { feePayer: FEE_PAYER } }] });
+        }
+        if (path === 'verify') return Response.json({ isValid: true, payer: 'AgentWallet111' });
+        if (path === 'settle') return Response.json({ success: false, errorReason: 'transaction_confirmation_timeout' });
+        throw new Error(`unexpected fetch ${target}`);
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      return rpcMethods;
+    }
+
+    const buy = () =>
+      handleRequest(new Request('https://merchant.example.com/items/coffee', { headers: { 'PAYMENT-SIGNATURE': signedHeader } }), BASE_ENV);
+
+    it('reads the signatures already in a wire-format transaction', () => {
+      expect(signaturesInTransaction(signedTx)).toEqual([AGENT_SIG]);
+      expect(signaturesInTransaction('not base64!')).toEqual([]);
+      expect(signaturesInTransaction(btoa(String.fromCharCode(1, 9)))).toEqual([]);
+    });
+
+    it('delivers the resource when the payment landed during the request anyway', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      failedSettleWithChain({ blockTime: Math.floor(Date.now() / 1000), signatures: ['FeePayerSig', AGENT_SIG] });
+      const res = await buy();
+      expect(res.status).toBe(200);
+      expect(decode(res.headers.get('PAYMENT-RESPONSE'))).toEqual({
+        success: true,
+        transaction: LANDED_TX,
+        network: DEVNET,
+        payer: 'AgentWallet111',
+      });
+    });
+
+    it('answers 402 when only an older transaction carries the signature, so a redeemed payment cannot be replayed', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout'] });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const rpcMethods = failedSettleWithChain({ blockTime: Math.floor(Date.now() / 1000) - 600, signatures: ['FeePayerSig', AGENT_SIG] });
+        const pending = buy();
+        await vi.advanceTimersByTimeAsync(LANDING_RECHECK_DELAYS_MS.reduce((a, b) => a + b, 0));
+        const res = await pending;
+        expect(res.status).toBe(402);
+        expect(((await res.json()) as { settlement: { errorReason: string } }).settlement.errorReason).toBe('transaction_confirmation_timeout');
+        expect(rpcMethods.filter((m) => m === 'getSignaturesForAddress')).toHaveLength(LANDING_RECHECK_DELAYS_MS.length);
+        expect(rpcMethods).not.toContain('getTransaction');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   it('renders HTML catalog and recent payments from merchant USDC ATA on GET /', async () => {

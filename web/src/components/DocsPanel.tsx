@@ -593,6 +593,12 @@ export function buildPages(ctx: DocsContext, dict: TranslationDictionary): DocPa
                 key of a payment that already landed sends nothing and returns <code>X402_ALREADY_PAID</code>.
               </p>
               <p>
+                When the resource server refuses a signed payment, the agent checks the chain before reporting. A payment
+                that landed anyway returns <code>X402_PAID_NOT_DELIVERED</code> with its transaction: do not pay again
+                with a new key. A payment not on chain yet returns <code>X402_SETTLEMENT_FAILED</code>: retry with the
+                same key.
+              </p>
+              <p>
                 Requests over <code>maxTokenAmountByMint</code> or the mint&apos;s 24-hour limit wait for owner approval and remain in{' '}
                 <code>approved</code> until the agent retries with the same <code>idempotencyKey</code>. While the
                 signed transaction is still valid on chain, retries reuse it; a new transaction is signed only after

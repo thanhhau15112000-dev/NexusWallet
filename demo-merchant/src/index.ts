@@ -1,3 +1,4 @@
+import bs58 from 'bs58';
 import { WorkerError, runJob, signSettlement, workerKeypair, type JobRequest, type WorkerEnv } from './worker.js';
 
 export interface Env extends WorkerEnv {
@@ -217,6 +218,99 @@ async function rpc<T>(env: Env, method: string, params: unknown[]): Promise<T> {
   return json.result;
 }
 
+/**
+ * Base58 signatures already present in a wire-format transaction: a compact-u16 count, then one
+ * 64-byte slot per signer, all zero for a signer that has not signed yet (here the fee payer).
+ */
+export function signaturesInTransaction(transactionBase64: string): string[] {
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(transactionBase64), (c) => c.charCodeAt(0));
+  } catch {
+    return [];
+  }
+  let count = 0;
+  let offset = 0;
+  for (let shift = 0; ; shift += 7) {
+    const byte = bytes[offset++];
+    if (byte === undefined || shift > 14) return [];
+    count |= (byte & 0x7f) << shift;
+    if (!(byte & 0x80)) break;
+  }
+  const signatures: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const slot = bytes.subarray(offset + i * 64, offset + (i + 1) * 64);
+    if (slot.length !== 64) return [];
+    if (slot.some((b) => b !== 0)) signatures.push(bs58.encode(slot));
+  }
+  return signatures;
+}
+
+function clientSignatures(paymentPayload: unknown): string[] {
+  const transaction = (paymentPayload as { payload?: { transaction?: unknown } }).payload?.transaction;
+  return typeof transaction === 'string' ? signaturesInTransaction(transaction) : [];
+}
+
+/** Delays before each chain lookup after a failed settle: the transfer can land seconds after the facilitator answers. */
+export const LANDING_RECHECK_DELAYS_MS = [0, 2_000, 3_000, 5_000];
+
+type RpcTransaction = { transaction: { signatures: string[] }; meta: { err: unknown } | null } | null;
+
+/**
+ * The id of a transaction that carries one of the client's signatures and landed on the payTo token
+ * account at or after `sinceSec`. A signature covers the whole message, so such a transaction is the
+ * transfer the facilitator verified. Requiring it to land during this request keeps an old, already
+ * redeemed payment from unlocking the resource again.
+ */
+async function findLandedPayment(env: Env, payTo: string, signatures: string[], sinceSec: number): Promise<string | null> {
+  const accounts = await rpc<{ value: Array<{ pubkey: string }> }>(env, 'getTokenAccountsByOwner', [
+    payTo,
+    { mint: env.USDC_MINT },
+    { encoding: 'jsonParsed', commitment: 'confirmed' },
+  ]);
+  const ata = accounts.value[0]?.pubkey;
+  if (!ata) return null;
+  const recent = await rpc<RpcSignature[]>(env, 'getSignaturesForAddress', [ata, { limit: 20, commitment: 'confirmed' }]);
+  for (const entry of recent) {
+    if (entry.err || entry.blockTime === null || entry.blockTime < sinceSec) continue;
+    const tx = await rpc<RpcTransaction>(env, 'getTransaction', [
+      entry.signature,
+      { encoding: 'json', commitment: 'confirmed', maxSupportedTransactionVersion: 0 },
+    ]);
+    if (tx && !tx.meta?.err && tx.transaction.signatures.some((s) => signatures.includes(s))) return entry.signature;
+  }
+  return null;
+}
+
+async function waitForLandedPayment(env: Env, payTo: string, signatures: string[], sinceSec: number): Promise<string | null> {
+  if (!env.SOLANA_RPC_URL || signatures.length === 0) return null;
+  for (const delay of LANDING_RECHECK_DELAYS_MS) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    try {
+      const landed = await findLandedPayment(env, payTo, signatures, sinceSec);
+      if (landed) return landed;
+    } catch (err) {
+      console.error('x402 landing lookup failed', err instanceof Error ? err.message : String(err));
+    }
+  }
+  return null;
+}
+
+function paidResponse(item: CatalogItem, settlement: { success: true; transaction: string; network: string; payer: string }): Response {
+  return jsonResponse(
+    {
+      ok: true,
+      item: item.id,
+      name: item.name,
+      paid: item.humanPrice,
+      data: item.payload,
+      settlement,
+    },
+    200,
+    { [PAYMENT_RESPONSE_HEADER]: encodeBase64Json(settlement) },
+  );
+}
+
 async function fetchRecentPayments(env: Env): Promise<ChainView> {
   if (!env.SOLANA_RPC_URL) return { payments: [], rpcError: true };
   try {
@@ -396,6 +490,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
 
   const itemMatch = url.pathname.match(/^\/items\/([a-z0-9_-]+)$/i);
   if (request.method === 'GET' && itemMatch) {
+    const startedAt = Date.now();
     const itemId = itemMatch[1]!;
     const item = CATALOG.find((entry) => entry.id === itemId);
     const payTo = item ? payToForItem(item, env) : null;
@@ -443,7 +538,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     } catch {
       return jsonResponse({ error: 'Facilitator request failed' }, 502);
     }
-    const verifyJson = (await verifyRes.json().catch(() => null)) as { isValid?: boolean; invalidReason?: string } | null;
+    const verifyJson = (await verifyRes.json().catch(() => null)) as { isValid?: boolean; invalidReason?: string; payer?: string } | null;
     if (!verifyRes.ok || !verifyJson?.isValid) {
       return paymentRequired(resourceUrl, item, requirements, verifyJson?.invalidReason || 'Payment verification failed', {
         httpStatus: verifyRes.status,
@@ -451,14 +546,28 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       });
     }
 
+    // The facilitator may broadcast the transfer and still answer with a failure (or no answer).
+    // The chain decides: a transfer that landed during this request is paid for.
+    const landedSince = Math.floor(startedAt / 1000) - 2;
+    const settledOnChain = async (): Promise<Response | null> => {
+      const landed = await waitForLandedPayment(env, payTo, clientSignatures(paymentPayload), landedSince);
+      if (!landed) return null;
+      console.warn('x402 settle reported failure but the payment landed', landed);
+      return paidResponse(item, { success: true, transaction: landed, network: SOLANA_DEVNET, payer: verifyJson.payer ?? '' });
+    };
+
     let settleRes: Response;
     try {
       settleRes = await post('settle');
-    } catch {
-      return jsonResponse({ error: 'Facilitator request failed' }, 502);
+    } catch (err) {
+      console.error('x402 settle request failed', err instanceof Error ? err.message : String(err));
+      return (await settledOnChain()) ?? jsonResponse({ error: 'Facilitator request failed' }, 502);
     }
     const settleJson = (await settleRes.json().catch(() => null)) as SettleResponse | null;
     if (!settleRes.ok || !settleJson?.success) {
+      console.error('x402 settle failed', JSON.stringify({ httpStatus: settleRes.status, ...settleJson }));
+      const paid = await settledOnChain();
+      if (paid) return paid;
       // The facilitator's own answer, so a failed settlement can be diagnosed from the client.
       return paymentRequired(
         resourceUrl,
@@ -469,26 +578,12 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
       );
     }
 
-    const settlement = {
+    return paidResponse(item, {
       success: true,
       transaction: settleJson.transaction ?? '',
       network: settleJson.network ?? SOLANA_DEVNET,
       payer: settleJson.payer ?? '',
-    };
-    const encodedSettlement = encodeBase64Json(settlement);
-
-    return jsonResponse(
-      {
-        ok: true,
-        item: item.id,
-        name: item.name,
-        paid: item.humanPrice,
-        data: item.payload,
-        settlement,
-      },
-      200,
-      { [PAYMENT_RESPONSE_HEADER]: encodedSettlement },
-    );
+    });
   }
 
   return jsonResponse({ error: 'Not found' }, 404);
