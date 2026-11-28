@@ -85,6 +85,17 @@ function markConfirmed(ctx: AppContext, request: PaymentRequest, signature: stri
   return confirmed;
 }
 
+function markFailed(ctx: AppContext, request: PaymentRequest, signature: string): PaymentRequest {
+  const failed = ctx.store.putRequest({
+    ...request,
+    status: 'failed',
+    error: { code: 'X402_TRANSACTION_FAILED', message: `payment transaction ${signature} failed on chain` },
+  });
+  ctx.audit.record('tx.failed', request.id, { signature, via: 'x402' });
+  void ctx.telegram?.notifyTransactionFailed(ctx, failed);
+  return failed;
+}
+
 const inFlightX402Signs = new WeakMap<
   AppContext,
   Map<string, Promise<{ request: PaymentRequest } | { error: X402Error; request: PaymentRequest }>>
@@ -141,13 +152,7 @@ async function signAuthorisedOnce(
     });
     if (found.state === 'landed') return { request: markConfirmed(ctx, request, found.txId) };
     if (found.state === 'failed') {
-      const failed = ctx.store.putRequest({
-        ...request,
-        status: 'failed',
-        error: { code: 'X402_TRANSACTION_FAILED', message: `payment transaction ${found.txId} failed on chain` },
-      });
-      ctx.audit.record('tx.failed', request.id, { signature: found.txId, via: 'x402' });
-      void ctx.telegram?.notifyTransactionFailed(ctx, failed);
+      const failed = markFailed(ctx, request, found.txId);
       return { request: failed, error: failed.error! };
     }
     if (found.state === 'pending') {
@@ -653,22 +658,9 @@ export async function fetchWithX402(
   const reportedTxId = typeof settlement?.transaction === 'string' && settlement.transaction ? settlement.transaction : null;
   const payment = { idempotencyKey: key, requestId: request.id, settlement };
 
-  if (!final.ok) {
-    ctx.audit.record('x402.not_settled', request.id, { httpStatus: final.status, payerSignature });
-    return {
-      status: final.status,
-      ...body,
-      payment: { ...payment, status: 'not_settled' },
-      error: {
-        code: 'X402_SETTLEMENT_FAILED',
-        message: `the resource server answered ${final.status} to the signed payment`,
-        remediation: `Retry with idempotencyKey ${key}: the same signed payment is reused while it can still land, so a retry cannot pay twice.`,
-      },
-    };
-  }
-
-  // The server's word is not proof: the payment counts as paid only once a transaction holding
-  // the agent's signature is confirmed on chain.
+  // The server's word is not proof either way: the payment counts as paid only once a transaction
+  // holding the agent's signature is confirmed on chain, and a failure answer can come from a
+  // facilitator that broadcast the transfer anyway.
   const lastValidBlockHeight = request.x402?.lastValidBlockHeight;
   const found =
     lastValidBlockHeight !== null && lastValidBlockHeight !== undefined
@@ -679,19 +671,75 @@ export async function fetchWithX402(
           txId: reportedTxId,
         }).catch(() => ({ state: 'pending' as const }))
       : { state: 'pending' as const };
+
   if (found.state === 'landed') {
     request = markConfirmed(ctx, request, found.txId);
+    const paid = {
+      ...payment,
+      requestId: request.id,
+      status: 'paid' as const,
+      signature: found.txId,
+      explorerUrl: explorerTxUrl(found.txId, ctx.config.SOLANA_CLUSTER),
+    };
+    if (final.ok) return { status: final.status, ...body, payment: paid };
+    ctx.audit.record('x402.paid_not_delivered', request.id, {
+      httpStatus: final.status,
+      signature: found.txId,
+      response: auditExcerpt(body.data),
+    });
     return {
       status: final.status,
       ...body,
-      payment: {
-        ...payment,
-        requestId: request.id,
-        status: 'paid',
-        signature: found.txId,
-        explorerUrl: explorerTxUrl(found.txId, ctx.config.SOLANA_CLUSTER),
+      payment: paid,
+      error: {
+        code: 'X402_PAID_NOT_DELIVERED',
+        message: `payment ${found.txId} is confirmed on chain, but the resource server answered ${final.status} and did not deliver the resource`,
+        remediation:
+          'Do not pay again: this payment is final, and a new idempotencyKey would pay a second time. Ask the seller to deliver the resource for this transaction.',
       },
     };
   }
+
+  if (found.state === 'failed') {
+    const failed = markFailed(ctx, request, found.txId);
+    return {
+      status: final.status,
+      ...body,
+      payment: { ...payment, status: 'not_settled', signature: found.txId },
+      error: { ...failed.error!, remediation: 'Nothing was paid. Retry with a new idempotencyKey.' },
+    };
+  }
+
+  if (!final.ok) {
+    ctx.audit.record('x402.not_settled', request.id, {
+      httpStatus: final.status,
+      payerSignature,
+      chainState: found.state,
+      response: auditExcerpt(body.data),
+    });
+    const retry = `Retry with idempotencyKey ${key}: the same signed payment is reused while it can still land, so a retry cannot pay twice.`;
+    return {
+      status: final.status,
+      ...body,
+      payment: { ...payment, status: found.state === 'expired' ? 'not_settled' : 'submitted' },
+      error: {
+        code: 'X402_SETTLEMENT_FAILED',
+        message:
+          found.state === 'expired'
+            ? `the resource server answered ${final.status} to the signed payment, and it can no longer land on chain`
+            : `the resource server answered ${final.status} to the signed payment; it is not on chain yet and may still land`,
+        remediation: retry,
+      },
+    };
+  }
+
   return { status: final.status, ...body, payment: { ...payment, status: 'submitted' } };
+}
+
+const AUDIT_EXCERPT_CHARS = 1_000;
+
+/** A bounded copy of the server's answer for the audit log, so a failed settlement keeps its reason. */
+function auditExcerpt(data: unknown): string {
+  const text = typeof data === 'string' ? data : JSON.stringify(data) ?? '';
+  return text.length > AUDIT_EXCERPT_CHARS ? `${text.slice(0, AUDIT_EXCERPT_CHARS)}...` : text;
 }

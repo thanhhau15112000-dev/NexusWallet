@@ -2,6 +2,10 @@ name = "nexuspay-demo-merchant"
 main = "src/index.ts"
 compatibility_date = "2025-05-01"
 
+# Keeps console output (failed settles) in Workers Logs instead of only in a live `wrangler tail`.
+[observability]
+enabled = true
+
 [vars]
 MERCHANT_WALLET = "6VPd7LHbx96D2QiSsAo5JrEdRQUdW1PGk3bUNYhVECAz"
 USDC_MINT = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
