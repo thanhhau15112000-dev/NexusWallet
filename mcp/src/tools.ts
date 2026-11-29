@@ -86,6 +86,15 @@ function fail(
   };
 }
 
+const EXCERPT_CHARS = 2_000;
+
+/** A response body kept small enough for a tool result: the value itself when short, else a cut JSON string. */
+function excerpt(data: unknown): unknown {
+  const text = typeof data === 'string' ? data : (JSON.stringify(data) ?? '');
+  if (text.length <= EXCERPT_CHARS) return data;
+  return `${text.slice(0, EXCERPT_CHARS)}...`;
+}
+
 // Error messages name the fix, so an agent on another machine can repair its setup without the repo history.
 function failFromError(err: unknown, config: McpConfig, extra: Record<string, unknown> = {}): CallToolResult {
   if (err instanceof McpSetupError) return fail('mcp_setup_required', err.message, extra);
@@ -560,17 +569,26 @@ export function createServer(api: NexusApi, config: McpConfig): McpServer {
           status: number;
           headers: Record<string, string>;
           data: unknown;
-          payment?: { status: string; idempotencyKey?: string; signature?: string; requestId?: string };
+          payment?: { status: string; idempotencyKey?: string; signature?: string; requestId?: string; explorerUrl?: string };
           error?: { code: string; message: string; remediation?: string; details?: Record<string, unknown> };
         }>('/api/agent/x402/fetch', { url, method, headers, body, idempotencyKey });
 
         if (result.error) {
+          const payment = result.payment;
           return fail(
             result.error.code,
             result.error.message,
             {
-              ...(result.payment?.idempotencyKey ? { idempotencyKey: result.payment.idempotencyKey } : {}),
-              ...(result.payment?.requestId ? { requestId: result.payment.requestId } : {}),
+              ...(payment?.idempotencyKey ? { idempotencyKey: payment.idempotencyKey } : {}),
+              ...(payment?.requestId ? { requestId: payment.requestId } : {}),
+              // Whether money moved: an error can come with a payment that is already on chain.
+              ...(payment?.status ? { paymentStatus: payment.status } : {}),
+              ...(payment?.signature ? { signature: payment.signature } : {}),
+              ...(payment?.explorerUrl ? { explorerUrl: payment.explorerUrl } : {}),
+              // The resource server's own answer, so the agent can see why it refused.
+              ...(result.data !== null && result.data !== undefined
+                ? { resourceStatus: result.status, resourceResponse: excerpt(result.data) }
+                : {}),
             },
             {
               remediation: result.error.remediation,

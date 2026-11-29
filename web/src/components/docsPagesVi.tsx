@@ -570,6 +570,11 @@ export function buildPagesVi(ctx: DocsContext, dict: TranslationDictionary): Doc
                 chain thì agent không gửi gì và trả về <code>X402_ALREADY_PAID</code>.
               </p>
               <p>
+                Khi resource server từ chối khoản đã ký, agent kiểm tra chain trước khi báo kết quả. Khoản vẫn lên chain
+                trả về <code>X402_PAID_NOT_DELIVERED</code> kèm giao dịch: không thanh toán lại bằng key mới. Khoản chưa
+                có trên chain trả về <code>X402_SETTLEMENT_FAILED</code>: gọi lại với cùng key.
+              </p>
+              <p>
                 Khoản vượt <code>maxTokenAmountByMint</code> hoặc hạn mức 24 giờ của mint sẽ chờ chủ ví duyệt và giữ trạng thái{' '}
                 <code>approved</code> cho đến khi agent gọi lại với đúng <code>idempotencyKey</code>. Khi giao dịch đã
                 ký còn hiệu lực trên chain, các lần retry dùng lại đúng giao dịch đó; chỉ ký giao dịch mới khi

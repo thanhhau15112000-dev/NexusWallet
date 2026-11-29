@@ -876,7 +876,34 @@ describe('nexusPay MCP tools', () => {
       code: 'X402_SETTLEMENT_FAILED',
       idempotencyKey: 'x402-key-2',
       requestId: 'req-9',
+      paymentStatus: 'not_settled',
     });
+    expect(parse(failResult)).not.toHaveProperty('resourceResponse');
+  });
+
+  it('tells the agent a rejected x402 payment is already on chain, with the server answer', async () => {
+    const longReason = 'x'.repeat(5_000);
+    const fetchImpl = vi.fn(async () => json(200, {
+      status: 402,
+      headers: {},
+      data: { error: 'transaction_confirmation_timeout', note: longReason },
+      payment: { status: 'paid', idempotencyKey: 'k3', requestId: 'req-3', signature: 'TX3', explorerUrl: 'https://explorer/tx/TX3' },
+      error: { code: 'X402_PAID_NOT_DELIVERED', message: 'paid, not delivered', remediation: 'Do not pay again' },
+    }));
+    const client = await connect(fetchImpl as unknown as Fetch);
+    const result = await client.callTool({ name: 'nexuspay_x402_fetch', arguments: { url: 'https://api.example.com/data' } });
+    expect(result.isError).toBe(true);
+    const body = parse(result);
+    expect(body).toMatchObject({
+      code: 'X402_PAID_NOT_DELIVERED',
+      paymentStatus: 'paid',
+      signature: 'TX3',
+      explorerUrl: 'https://explorer/tx/TX3',
+      resourceStatus: 402,
+      remediation: 'Do not pay again',
+    });
+    expect(body.resourceResponse).toContain('transaction_confirmation_timeout');
+    expect(String(body.resourceResponse).length).toBeLessThan(2_100);
   });
 
   it('calls nexuspay_x402_resolve with idempotencyKey and returns paymentHeader', async () => {
