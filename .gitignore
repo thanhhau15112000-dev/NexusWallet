@@ -11,3 +11,5 @@ target/
 .anchor/
 test-ledger/
 **/*keypair*.json
+.wrangler/
+.dev.vars

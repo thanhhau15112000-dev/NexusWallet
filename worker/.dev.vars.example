@@ -1,0 +1,9 @@
+# Copy this file to worker/.dev.vars for local wrangler dev (never commit .dev.vars).
+# Generate random 32+ char secrets for staging/production and set them via `wrangler secret put`.
+
+SESSION_COOKIE_SECRET=replace-with-32-plus-char-random-session-secret
+KEYSTORE_MASTER_KEY=replace-with-32-plus-char-random-keystore-master-key
+AUDIT_MASTER_KEY=replace-with-32-plus-char-random-audit-master-key
+GROQ_API_KEY=
+ADMIN_PUBKEY=GePDtss1nywz1RZcS2tvcRwKCkh8J3HdamfhWAkDrard
+ALLOWED_OWNERS=

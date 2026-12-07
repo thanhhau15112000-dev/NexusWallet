@@ -16,7 +16,13 @@
     "mcp:build": "pnpm --filter @nexus/mcp build",
     "mcp:install": "node mcp/scripts/install.mjs",
     "mcp:config": "node mcp/scripts/print-config.mjs",
-    "e2e": "pnpm --filter @nexus/agent e2e"
+    "e2e": "pnpm --filter @nexus/agent e2e",
+    "worker:dev": "pnpm --filter @nexus/worker dev",
+    "worker:types": "pnpm --filter @nexus/worker types",
+    "worker:typecheck": "pnpm --filter @nexus/worker typecheck",
+    "worker:test": "pnpm --filter @nexus/worker test",
+    "worker:db:migrate:local": "pnpm --filter @nexus/worker db:migrate:local",
+    "worker:dry-run": "pnpm --filter @nexus/worker dry-run"
   },
   "devDependencies": {
     "@types/node": "^22.10.6",
