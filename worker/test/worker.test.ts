@@ -24,7 +24,7 @@ function makeEnv(db: D1Database, sentBatches: unknown[] = []): Env {
     ASSETS: {
       fetch: async () => new Response('<html>spa</html>', { status: 200 }),
     } as unknown as Fetcher,
-    APP_ENV: 'development',
+    APP_ENV: 'production',
     SOLANA_CLUSTER: 'devnet',
     SOLANA_RPC_URL: 'https://api.devnet.solana.com',
     AGENT_ID: 'agent-001',
@@ -35,8 +35,8 @@ function makeEnv(db: D1Database, sentBatches: unknown[] = []): Env {
     AUTH_SESSION_TTL_SECONDS: '1800',
     MAX_REQUESTS_KEPT: '200',
     ENABLE_MASTER_FUNDER: 'true',
-    ENABLE_MOCK_WORKER: 'true',
-    WEB_ORIGIN: 'http://localhost:5173',
+    ENABLE_MOCK_WORKER: 'false',
+    WEB_ORIGIN: 'https://purseri.example',
   };
 }
 
@@ -57,7 +57,7 @@ describe('Worker fetch, cron, and queue handlers', () => {
     expect(await r1.json()).toEqual({
       status: 'ok',
       service: 'purseri-api',
-      env: 'development',
+      env: 'production',
       cluster: 'devnet',
       db: 'ok',
     });
@@ -220,7 +220,7 @@ describe('Worker fetch, cron, and queue handlers', () => {
     const retry2 = vi.fn();
 
     const batch = {
-      queue: 'purseri-jobs-dev',
+      queue: 'purseri-jobs',
       ackAll: vi.fn(),
       retryAll: vi.fn(),
       messages: [
@@ -263,7 +263,7 @@ describe('Worker fetch, cron, and queue handlers', () => {
     const retry3 = vi.fn();
     await handleQueue(
       {
-        queue: 'purseri-jobs-dev',
+        queue: 'purseri-jobs',
         ackAll: vi.fn(),
         retryAll: vi.fn(),
         messages: [

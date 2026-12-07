@@ -22,7 +22,7 @@
     "run_worker_first": ["/api/*", "/mcp", "/health"]
   },
   "vars": {
-    "APP_ENV": "development",
+    "APP_ENV": "production",
     "SOLANA_CLUSTER": "devnet",
     "SOLANA_RPC_URL": "https://api.devnet.solana.com",
     "AGENT_ID": "agent-001",
@@ -33,13 +33,13 @@
     "AUTH_SESSION_TTL_SECONDS": "1800",
     "MAX_REQUESTS_KEPT": "200",
     "ENABLE_MASTER_FUNDER": "true",
-    "ENABLE_MOCK_WORKER": "true",
-    "WEB_ORIGIN": "http://localhost:5173"
+    "ENABLE_MOCK_WORKER": "false",
+    "WEB_ORIGIN": "https://purseri.example"
   },
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "purseri-db-dev",
+      "database_name": "purseri-db",
       "database_id": "00000000-0000-0000-0000-000000000000",
       "migrations_dir": "migrations"
     }
@@ -48,16 +48,16 @@
     "producers": [
       {
         "binding": "JOBS_QUEUE",
-        "queue": "purseri-jobs-dev"
+        "queue": "purseri-jobs"
       }
     ],
     "consumers": [
       {
-        "queue": "purseri-jobs-dev",
+        "queue": "purseri-jobs",
         "max_batch_size": 10,
         "max_batch_timeout": 5,
         "max_retries": 3,
-        "dead_letter_queue": "purseri-jobs-dev-dlq"
+        "dead_letter_queue": "purseri-jobs-dlq"
       }
     ]
   },
@@ -120,63 +120,6 @@
       },
       "triggers": {
         "crons": ["*/30 * * * *"]
-      }
-    },
-    "production": {
-      "name": "purseri-api-prod",
-      "observability": {
-        "enabled": true,
-        "head_sampling_rate": 1,
-        "logs": {
-          "enabled": true,
-          "invocation_logs": true
-        },
-        "traces": {
-          "enabled": true
-        }
-      },
-      "vars": {
-        "APP_ENV": "production",
-        "SOLANA_CLUSTER": "devnet",
-        "SOLANA_RPC_URL": "https://api.devnet.solana.com",
-        "AGENT_ID": "agent-001",
-        "MODEL_MODE": "auto",
-        "GROQ_MODEL": "openai/gpt-oss-120b",
-        "SEED_CAP_PER_DAY": "50",
-        "APPROVAL_TTL_SECONDS": "300",
-        "AUTH_SESSION_TTL_SECONDS": "1800",
-        "MAX_REQUESTS_KEPT": "200",
-        "ENABLE_MASTER_FUNDER": "true",
-        "ENABLE_MOCK_WORKER": "false",
-        "WEB_ORIGIN": "https://purseri.example"
-      },
-      "d1_databases": [
-        {
-          "binding": "DB",
-          "database_name": "purseri-db-prod",
-          "database_id": "00000000-0000-0000-0000-000000000002",
-          "migrations_dir": "migrations"
-        }
-      ],
-      "queues": {
-        "producers": [
-          {
-            "binding": "JOBS_QUEUE",
-            "queue": "purseri-jobs-prod"
-          }
-        ],
-        "consumers": [
-          {
-            "queue": "purseri-jobs-prod",
-            "max_batch_size": 10,
-            "max_batch_timeout": 5,
-            "max_retries": 3,
-            "dead_letter_queue": "purseri-jobs-prod-dlq"
-          }
-        ]
-      },
-      "triggers": {
-        "crons": ["*/5 * * * *"]
       }
     }
   }

@@ -10,7 +10,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "db:migrate:local": "wrangler d1 migrations apply DB --local",
-    "dry-run": "wrangler deploy --dry-run",
+    "dry-run": "wrangler deploy --env=\"\" --dry-run",
     "dry-run:staging": "wrangler deploy --env staging --dry-run"
   },
   "dependencies": {
