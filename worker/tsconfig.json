@@ -16,7 +16,8 @@
     "noEmit": true,
     "baseUrl": ".",
     "paths": {
-      "@nexus/shared": ["../shared/src/index.ts"]
+      "@nexus/shared": ["../shared/src/index.ts"],
+      "@nexus/mcp/remote": ["../mcp/src/remote.ts"]
     }
   },
   "include": ["worker-configuration.d.ts", "src/**/*"]

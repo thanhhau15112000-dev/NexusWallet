@@ -63,6 +63,7 @@ export type WorkerSecrets = {
   KEYSTORE_MASTER_KEY?: string;
   AUDIT_MASTER_KEY?: string;
   GROQ_API_KEY?: string;
+  SOLANA_RPC_URL_SECRET?: string;
   ADMIN_PUBKEY?: string;
   ALLOWED_OWNERS?: string;
 };

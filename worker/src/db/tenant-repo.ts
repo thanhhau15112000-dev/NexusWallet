@@ -61,6 +61,26 @@ function mapTenantRow(row: TenantRow): TenantRecord {
   };
 }
 
+export type SystemKeystoreRecord = {
+  keyName: string;
+  publicKey: string;
+  keystore: SealedKeystore;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type SystemKeystoreRow = {
+  key_name: string;
+  public_key: string;
+  version: number;
+  salt: string;
+  iv: string;
+  tag: string;
+  ciphertext: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type PolicyUpdateInput = Omit<
   Policy,
   'version' | 'updatedAt' | 'agentId' | 'maxSolLamportsPerDay'
@@ -70,6 +90,14 @@ export type PolicyUpdateInput = Omit<
 
 export class TenantRepository {
   constructor(private readonly db: D1Database) {}
+
+  async tenantExists(ownerPubkey: string): Promise<boolean> {
+    const row = await this.db
+      .prepare(`SELECT 1 AS found FROM tenants WHERE owner_pubkey = ? LIMIT 1`)
+      .bind(ownerPubkey)
+      .first<{ found: number }>();
+    return Boolean(row);
+  }
 
   async getTenant(ownerPubkey: string): Promise<TenantRecord | null> {
     const row = await this.db
@@ -150,6 +178,97 @@ export class TenantRepository {
       createdAt: now,
       updatedAt: now,
     };
+  }
+
+  async ensureTenant(input: {
+    ownerPubkey: string;
+    agentId: string;
+    createKeystore: () => Promise<{ agentPubkey: string; keystore: SealedKeystore }>;
+    seedOwnerRecipient?: boolean;
+  }): Promise<{ tenant: TenantRecord; created: boolean }> {
+    const existing = await this.getTenant(input.ownerPubkey);
+    if (existing) {
+      return { tenant: existing, created: false };
+    }
+
+    const generated = await input.createKeystore();
+    try {
+      const tenant = await this.createTenant({
+        ownerPubkey: input.ownerPubkey,
+        agentId: input.agentId,
+        agentPubkey: generated.agentPubkey,
+        keystore: generated.keystore,
+        seedOwnerRecipient: input.seedOwnerRecipient,
+      });
+      return { tenant, created: true };
+    } catch (err) {
+      const raced = await this.getTenant(input.ownerPubkey);
+      if (raced) {
+        return { tenant: raced, created: false };
+      }
+      throw err;
+    }
+  }
+
+  async getSystemKeystore(keyName: string): Promise<SystemKeystoreRecord | null> {
+    const row = await this.db
+      .prepare(
+        `SELECT key_name, public_key, version, salt, iv, tag, ciphertext, created_at, updated_at
+         FROM system_keystores
+         WHERE key_name = ?`,
+      )
+      .bind(keyName)
+      .first<SystemKeystoreRow>();
+    if (!row) return null;
+    return {
+      keyName: row.key_name,
+      publicKey: row.public_key,
+      keystore: SealedKeystoreSchema.parse({
+        version: row.version,
+        salt: row.salt,
+        iv: row.iv,
+        tag: row.tag,
+        ciphertext: row.ciphertext,
+      }),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  async ensureSystemKeystore(
+    keyName: string,
+    createFn: () => Promise<{ publicKey: string; keystore: SealedKeystore }>,
+  ): Promise<SystemKeystoreRecord> {
+    const existing = await this.getSystemKeystore(keyName);
+    if (existing) return existing;
+
+    const generated = await createFn();
+    const keystore = SealedKeystoreSchema.parse(generated.keystore);
+    const now = new Date().toISOString();
+    await this.db
+      .prepare(
+        `INSERT OR IGNORE INTO system_keystores (
+           key_name, public_key, version, salt, iv, tag, ciphertext, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        keyName,
+        generated.publicKey,
+        keystore.version,
+        keystore.salt,
+        keystore.iv,
+        keystore.tag,
+        keystore.ciphertext,
+        now,
+        now,
+      )
+      .run();
+
+    const stored = await this.getSystemKeystore(keyName);
+    if (!stored) {
+      throw new Error(`Failed to persist system keystore '${keyName}'`);
+    }
+    return stored;
   }
 
   async setFrozen(

@@ -117,6 +117,38 @@ export class RequestRepository {
     return next;
   }
 
+  async tryMarkApproved(
+    ownerPubkey: string,
+    requestId: string,
+    updated: PaymentRequest,
+  ): Promise<boolean> {
+    const res = await this.db
+      .prepare(
+        `UPDATE payment_requests
+         SET status = 'approved',
+             approval_expires_at = NULL,
+             payload_json = ?,
+             updated_at = ?
+         WHERE id = ? AND owner_pubkey = ? AND status = 'pending_approval'`,
+      )
+      .bind(JSON.stringify(updated), updated.updatedAt, requestId, ownerPubkey)
+      .run();
+    return (res.meta.changes ?? 0) > 0;
+  }
+
+  async listPendingApprovals(ownerPubkey: string): Promise<PaymentRequest[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT payload_json
+         FROM payment_requests
+         WHERE owner_pubkey = ? AND status = 'pending_approval'
+         ORDER BY created_at DESC`,
+      )
+      .bind(ownerPubkey)
+      .all<{ payload_json: string }>();
+    return results.map((row) => JSON.parse(row.payload_json) as PaymentRequest);
+  }
+
   async expirePendingApprovals(nowIso: string): Promise<number> {
     const { results } = await this.db
       .prepare(

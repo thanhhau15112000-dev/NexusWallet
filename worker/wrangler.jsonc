@@ -4,6 +4,12 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-03",
   "compatibility_flags": ["nodejs_compat"],
+  "routes": [
+    {
+      "pattern": "purseri.com",
+      "custom_domain": true
+    }
+  ],
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
@@ -34,7 +40,7 @@
     "MAX_REQUESTS_KEPT": "200",
     "ENABLE_MASTER_FUNDER": "true",
     "ENABLE_MOCK_WORKER": "false",
-    "WEB_ORIGIN": "https://purseri.example"
+    "WEB_ORIGIN": "https://purseri.com"
   },
   "d1_databases": [
     {
@@ -67,6 +73,12 @@
   "env": {
     "staging": {
       "name": "purseri-api-staging",
+      "routes": [
+        {
+          "pattern": "staging.purseri.com",
+          "custom_domain": true
+        }
+      ],
       "observability": {
         "enabled": true,
         "head_sampling_rate": 1,
@@ -91,7 +103,7 @@
         "MAX_REQUESTS_KEPT": "200",
         "ENABLE_MASTER_FUNDER": "true",
         "ENABLE_MOCK_WORKER": "true",
-        "WEB_ORIGIN": "https://staging.purseri.example"
+        "WEB_ORIGIN": "https://staging.purseri.com"
       },
       "d1_databases": [
         {

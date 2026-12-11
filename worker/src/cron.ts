@@ -10,6 +10,7 @@ export type ScheduledSummary = {
   prunedSessions: number;
   expiredTasks: number;
   prunedSeeds: number;
+  prunedRateLimits: number;
   enqueuedReconciliations: number;
 };
 
@@ -24,14 +25,21 @@ export async function handleScheduled(
   const staleBeforeIso = new Date(nowMs - STALE_IN_FLIGHT_MS).toISOString();
   const repos = createRepositories(env.DB);
 
-  const [expiredApprovals, sessionPrune, expiredTasks, prunedSeeds, staleInFlight] =
-    await Promise.all([
-      repos.requests.expirePendingApprovals(nowIso),
-      repos.sessions.pruneExpired(nowMs),
-      repos.tasks.expireOverdueTasks(nowSeconds),
-      repos.seeds.pruneExpired(nowMs - DAY_MS),
-      repos.requests.listStaleInFlightWithSignature(staleBeforeIso, 50),
-    ]);
+  const [
+    expiredApprovals,
+    sessionPrune,
+    expiredTasks,
+    prunedSeeds,
+    prunedRateLimits,
+    staleInFlight,
+  ] = await Promise.all([
+    repos.requests.expirePendingApprovals(nowIso),
+    repos.sessions.pruneExpired(nowMs),
+    repos.tasks.expireOverdueTasks(nowSeconds),
+    repos.seeds.pruneExpired(nowMs - DAY_MS),
+    repos.rateLimits.pruneExpired(nowMs),
+    repos.requests.listStaleInFlightWithSignature(staleBeforeIso, 50),
+  ]);
 
   let enqueuedReconciliations = 0;
   if (staleInFlight.length > 0) {
@@ -54,6 +62,7 @@ export async function handleScheduled(
     prunedSessions: sessionPrune.sessionsDeleted,
     expiredTasks,
     prunedSeeds,
+    prunedRateLimits,
     enqueuedReconciliations,
   };
 

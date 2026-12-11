@@ -1,4 +1,7 @@
+import { checkTransactionStatus, createConnection, explorerTxUrl } from './chain.js';
+import { loadWorkerConfig } from './config.js';
 import { createRepositories } from './db/index.js';
+import type { WorkerSecrets } from './db/types.js';
 import { PurseriJobSchema } from './jobs.js';
 
 export async function handleQueue(
@@ -7,6 +10,8 @@ export async function handleQueue(
   _ctx: ExecutionContext,
 ): Promise<void> {
   const repos = createRepositories(env.DB);
+  const config = loadWorkerConfig(env as Env & WorkerSecrets);
+  const connection = createConnection(config.SOLANA_RPC_URL);
 
   for (const message of batch.messages) {
     const parsed = PurseriJobSchema.safeParse(message.body);
@@ -28,6 +33,34 @@ export async function handleQueue(
       switch (job.type) {
         case 'tx.reconcile': {
           const req = await repos.requests.getRequest(job.ownerPubkey, job.requestId);
+          let reconciledStatus = req?.status ?? null;
+          if (
+            req &&
+            (req.status === 'approved' || req.status === 'auto_approved') &&
+            req.execution?.signature
+          ) {
+            const chainStatus = await checkTransactionStatus(connection, req.execution.signature);
+            if (chainStatus.state === 'confirmed') {
+              await repos.requests.putRequest(job.ownerPubkey, {
+                ...req,
+                status: 'confirmed',
+                execution: {
+                  ...req.execution,
+                  explorerUrl: explorerTxUrl(req.execution.signature, 'devnet'),
+                  confirmedAt: new Date().toISOString(),
+                  slot: chainStatus.slot,
+                },
+              });
+              reconciledStatus = 'confirmed';
+            } else if (chainStatus.state === 'failed') {
+              await repos.requests.putRequest(job.ownerPubkey, {
+                ...req,
+                status: 'failed',
+                error: { code: 'execution_failed', message: chainStatus.reason },
+              });
+              reconciledStatus = 'failed';
+            }
+          }
           console.log(
             JSON.stringify({
               event: 'queue.job_processed',
@@ -36,7 +69,7 @@ export async function handleQueue(
               ownerPubkey: job.ownerPubkey,
               requestId: job.requestId,
               found: Boolean(req),
-              status: req?.status ?? null,
+              status: reconciledStatus,
             }),
           );
           break;

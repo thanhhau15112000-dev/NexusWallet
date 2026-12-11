@@ -155,12 +155,27 @@ importers:
 
   worker:
     dependencies:
+      '@nexus/mcp':
+        specifier: workspace:*
+        version: link:../mcp
       '@nexus/shared':
         specifier: workspace:*
         version: link:../shared
+      '@solana/spl-token':
+        specifier: ^0.4.9
+        version: 0.4.15(@solana/web3.js@1.99.0(bufferutil@4.1.0)(typescript@5.9.3))(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@5.9.3)
+      '@solana/web3.js':
+        specifier: ^1.98.0
+        version: 1.99.0(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6)
+      bs58:
+        specifier: ^6.0.0
+        version: 6.0.0
       hono:
         specifier: ^4.7.0
         version: 4.13.9
+      tweetnacl:
+        specifier: ^1.0.3
+        version: 1.0.3
       zod:
         specifier: ^3.24.1
         version: 3.25.76
@@ -173,7 +188,7 @@ importers:
         version: 2.1.9(@types/node@22.20.3)
       wrangler:
         specifier: ^4.0.0
-        version: 4.171.1(@types/node@22.20.3)(bufferutil@4.1.0)(utf-8-validate@6.0.6)(vitest@2.1.9(@types/node@22.20.3))
+        version: 4.171.1(@types/node@22.20.3)(bufferutil@4.1.0)(vitest@2.1.9(@types/node@22.20.3))
 
 packages:
 
@@ -4256,13 +4271,13 @@ snapshots:
 
   mime@3.0.0: {}
 
-  miniflare@5.20261203.0-beta(@types/node@22.20.3)(bufferutil@4.1.0)(utf-8-validate@6.0.6):
+  miniflare@5.20261203.0-beta(@types/node@22.20.3)(bufferutil@4.1.0):
     dependencies:
       '@cspotcode/source-map-support': 0.8.1
       sharp: 0.35.5(@types/node@22.20.3)
       undici: 7.30.2
       workerd: 1.20261203.1
-      ws: 8.23.1(bufferutil@4.1.0)(utf-8-validate@6.0.6)
+      ws: 8.23.1(bufferutil@4.1.0)
       youch: 4.1.0-beta.10
     transitivePeerDependencies:
       - '@types/node'
@@ -4790,7 +4805,7 @@ snapshots:
       '@cloudflare/workerd-linux-arm64': 1.20261203.1
       '@cloudflare/workerd-windows-64': 1.20261203.1
 
-  wrangler@4.171.1(@types/node@22.20.3)(bufferutil@4.1.0)(utf-8-validate@6.0.6)(vitest@2.1.9(@types/node@22.20.3)):
+  wrangler@4.171.1(@types/node@22.20.3)(bufferutil@4.1.0)(vitest@2.1.9(@types/node@22.20.3)):
     dependencies:
       '@cloudflare/kv-asset-handler': 0.5.1
       '@cloudflare/unenv-preset': 2.16.2(unenv@2.0.0-rc.24)(workerd@1.20261203.1)
@@ -4800,7 +4815,7 @@ snapshots:
       cloudflare: 5.2.0
       devtools-protocol: 0.0.1182435
       esbuild: 0.28.2
-      miniflare: 5.20261203.0-beta(@types/node@22.20.3)(bufferutil@4.1.0)(utf-8-validate@6.0.6)
+      miniflare: 5.20261203.0-beta(@types/node@22.20.3)(bufferutil@4.1.0)
       path-to-regexp: 6.3.0
       undici: 7.30.2
       unenv: 2.0.0-rc.24
@@ -4827,10 +4842,9 @@ snapshots:
       bufferutil: 4.1.0
       utf-8-validate: 6.0.6
 
-  ws@8.23.1(bufferutil@4.1.0)(utf-8-validate@6.0.6):
+  ws@8.23.1(bufferutil@4.1.0):
     optionalDependencies:
       bufferutil: 4.1.0
-      utf-8-validate: 6.0.6
 
   yallist@3.1.1: {}
 

@@ -36,7 +36,7 @@ function makeEnv(db: D1Database, sentBatches: unknown[] = []): Env {
     MAX_REQUESTS_KEPT: '200',
     ENABLE_MASTER_FUNDER: 'true',
     ENABLE_MOCK_WORKER: 'false',
-    WEB_ORIGIN: 'https://purseri.example',
+    WEB_ORIGIN: 'https://purseri.com',
   };
 }
 
@@ -55,10 +55,19 @@ describe('Worker fetch, cron, and queue handlers', () => {
     const r1 = await app.request('/health', undefined, env, dummyCtx);
     expect(r1.status).toBe(200);
     expect(await r1.json()).toEqual({
+      ok: true,
       status: 'ok',
       service: 'purseri-api',
       env: 'production',
+      agentId: 'agent-001',
       cluster: 'devnet',
+      authRequired: true,
+      models: {
+        stage1: 'mock:deterministic',
+        stage2: 'mock:deterministic',
+        mode: 'auto',
+      },
+      commit: null,
       db: 'ok',
     });
 
@@ -66,8 +75,8 @@ describe('Worker fetch, cron, and queue handlers', () => {
     expect(r2.status).toBe(200);
 
     const r3 = await app.request('/api/does-not-exist', undefined, env, dummyCtx);
-    expect(r3.status).toBe(404);
-    expect(await r3.json()).toEqual({ error: 'not_found' });
+    expect(r3.status).toBe(401);
+    expect(await r3.json()).toEqual({ error: 'authentication_required' });
 
     const r4 = await app.request('/dashboard', undefined, env, dummyCtx);
     expect(r4.status).toBe(200);
@@ -178,6 +187,7 @@ describe('Worker fetch, cron, and queue handlers', () => {
       prunedSessions: 1,
       expiredTasks: 1,
       prunedSeeds: 0,
+      prunedRateLimits: 0,
       enqueuedReconciliations: 1,
     });
     expect(sentBatches).toHaveLength(1);

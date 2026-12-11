@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import type { DatabaseSync as NodeDatabaseSync, SQLInputValue } from 'node:sqlite';
@@ -118,10 +118,15 @@ export class SqliteD1Database {
     throw new Error('dump() is not implemented in SqliteD1Database');
   }
 
-  applyInitialMigration(): void {
-    const migrationPath = resolve(import.meta.dirname, '../migrations/0001_initial.sql');
-    const sql = readFileSync(migrationPath, 'utf8');
-    this.sqlite.exec(sql);
+  applyMigrations(): void {
+    const migrationsDir = resolve(import.meta.dirname, '../migrations');
+    const files = readdirSync(migrationsDir)
+      .filter((name) => name.endsWith('.sql'))
+      .sort();
+    for (const file of files) {
+      const sql = readFileSync(resolve(migrationsDir, file), 'utf8');
+      this.sqlite.exec(sql);
+    }
   }
 
   asD1(): D1Database {
@@ -131,6 +136,6 @@ export class SqliteD1Database {
 
 export function createTestD1(): SqliteD1Database {
   const db = new SqliteD1Database();
-  db.applyInitialMigration();
+  db.applyMigrations();
   return db;
 }

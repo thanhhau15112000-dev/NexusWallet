@@ -336,4 +336,65 @@ describe('D1 repositories', () => {
     const r4 = await repos.seeds.reserve(OWNER_1, 13_000, 2, 60_000);
     expect(r4.ok).toBe(true);
   });
+
+  it('enforces D1 fixed-window rate limits, atomic approval transitions, and system keystores', async () => {
+    const db = createTestD1();
+    const repos = createRepositories(db.asD1());
+
+    // Rate limit bucket: limit 2 in 10s
+    expect(await repos.rateLimits.hit('auth|ip:1.2.3.4', 2, 10_000, 1000)).toEqual({
+      allowed: true,
+      retryAfterSeconds: 0,
+    });
+    expect(await repos.rateLimits.hit('auth|ip:1.2.3.4', 2, 10_000, 2000)).toEqual({
+      allowed: true,
+      retryAfterSeconds: 0,
+    });
+    expect(await repos.rateLimits.hit('auth|ip:1.2.3.4', 2, 10_000, 3000)).toEqual({
+      allowed: false,
+      retryAfterSeconds: 8,
+    });
+    // Resets after window passes
+    expect(await repos.rateLimits.hit('auth|ip:1.2.3.4', 2, 10_000, 12_000)).toEqual({
+      allowed: true,
+      retryAfterSeconds: 0,
+    });
+    expect(await repos.rateLimits.pruneExpired(25_000)).toBe(1);
+
+    // Ensure system keystore converges idempotently
+    const sys1 = await repos.tenants.ensureSystemKeystore('master_funder', async () => ({
+      publicKey: AGENT_1,
+      keystore: makeSealed('sys1'),
+    }));
+    const sys2 = await repos.tenants.ensureSystemKeystore('master_funder', async () => ({
+      publicKey: WORKER_1,
+      keystore: makeSealed('sys2'),
+    }));
+    expect(sys2.publicKey).toBe(sys1.publicKey);
+
+    // Ensure tenant + atomic tryMarkApproved
+    const ensured1 = await repos.tenants.ensureTenant({
+      ownerPubkey: OWNER_1,
+      agentId: 'agent-001',
+      createKeystore: async () => ({ agentPubkey: AGENT_1, keystore: makeSealed('t1') }),
+    });
+    expect(ensured1.created).toBe(true);
+    const ensured2 = await repos.tenants.ensureTenant({
+      ownerPubkey: OWNER_1,
+      agentId: 'agent-001',
+      createKeystore: async () => ({ agentPubkey: WORKER_1, keystore: makeSealed('t2') }),
+    });
+    expect(ensured2.created).toBe(false);
+    expect(ensured2.tenant.agentPubkey).toBe(AGENT_1);
+
+    const pendingReq = makePaymentRequest({
+      id: 'req-atomic',
+      status: 'pending_approval',
+      execution: null,
+    });
+    await repos.requests.putRequest(OWNER_1, pendingReq);
+    const approvedReq = { ...pendingReq, status: 'approved' as const };
+    expect(await repos.requests.tryMarkApproved(OWNER_1, 'req-atomic', approvedReq)).toBe(true);
+    expect(await repos.requests.tryMarkApproved(OWNER_1, 'req-atomic', approvedReq)).toBe(false);
+  });
 });
